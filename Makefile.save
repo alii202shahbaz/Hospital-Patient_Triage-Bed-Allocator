@@ -1,0 +1,20 @@
+# Makefile for Hospital Patient Triage & Bed Allocator Project
+# Members: ALi Shahbaz(24F-6061) & Moeen(24F-0757)
+
+# Configuration
+CC = gcc
+#CFLAGS ,passing flags to compiler
+CFLAGS = -WALL -pthread -std=c11
+
+# SOurce Files
+ADMISSIONS_SRC = src/admissions.c
+PATIENT_SIM_SRC = src/patient_simulator.c
+
+# Executables
+ADMISSIONS_BIN = admissions
+PATIENT_SIM_BIN = patient_simulator
+
+#---TARGETS---
+
+all: $(ADMISSIONS_BIN) $(PATIENT_SIM_BIN)
+	
