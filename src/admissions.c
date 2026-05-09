@@ -260,13 +260,14 @@ exit(0);
 pthread_mutex_unlock(&ward_lock);
 sleep(5);
 }
-//else
+else
+{
 // --- MODE 2: MANUAL ARRIVAL (IPC Parsing) ---
-        int arrival_fd = open(ARRIVAL_FIFO, O_RDONLY | O_NONBLOCK);
-        if (arrival_fd != -1) {
-            char buffer[512] = {0};
-            if (read(arrival_fd, buffer, sizeof(buffer)) > 0) {
-                // Parsing the string from triage.sh: "NAME:Ali|AGE:22|SEVERITY:1|PRIORITY:5"
+int arrival_fd = open(ARRIVAL_FIFO, O_RDONLY );
+if (arrival_fd != -1) {
+char buffer[512] = {0};
+if (read(arrival_fd, buffer, sizeof(buffer)) > 0) {
+// Parsing the string from triage.sh: "NAME:Ali|AGE:22|SEVERITY:1|PRIORITY:5"
                 printf("\n[ADMISSIONS] Manual Data Received: %s\n", buffer);
                 
                 PatientRecord mp;
@@ -301,6 +302,7 @@ sleep(5);
             }
             close(arrival_fd);
         }
+}
 
 //Discharge check
 int fd= open(FIFO_PATH,O_RDONLY | O_NONBLOCK);

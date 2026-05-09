@@ -16,7 +16,7 @@ for i in $(seq 1 $NUM_PATIENTS); do
 	SEVERITY=$(( (RANDOM % 10) + 1))
 
 	echo "[TEST] Admitting: $NAME (Age: $AGE, Severity: $SEVERITY) via triange.sh..."
-	./scripts/triange.sh
+	./scripts/triage.sh "$NAME" "$AGE" "$SEVERITY" > /dev/null &
 	sleep 0.1
 done
 echo ""
