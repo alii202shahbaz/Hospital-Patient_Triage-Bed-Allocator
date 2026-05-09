@@ -9,14 +9,15 @@
 
 
 int main(int argc,char *argv[]){
-if(argc<4){
+if(argc<5){
 return 1;
 }
-int p_id = atoi(argv[1]);
-int triage = atoi(argv[2]);
-int part_id = atoi(argv[3]);
+char *patient_name = argv[1];
+int p_id = atoi(argv[2]);
+int triage = atoi(argv[3]);
+int part_id = atoi(argv[4]);
 
-printf("[PATIENT_SIM %d] Entered Ward Partition %d.\n", p_id, part_id);
+printf("[PATIENT_SIM %s / %d] Entered Ward Partition %d.\n", patient_name, p_id, part_id);
 
 // 2a treatment time
 srand(time(NULL)^getpid());
@@ -32,7 +33,7 @@ close(fd);
 }
 
 
-printf("[PATIENT_SIM %d] Treatment complete.(Triage: %d).  Leaving Partition %d. \n",p_id,triage,part_id);
+printf("[PATIENT_SIM %s / %d] Treatment complete.(Triage: %d).  Leaving Partition %d. \n",patient_name,p_id,triage,part_id);
 
 
 return 0;

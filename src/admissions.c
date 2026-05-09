@@ -67,11 +67,11 @@ fflush(log_file);//immediate write
 void enqueue(PatientRecord p){
 waiting_room[queue_size++] = p;
 for(int i=0;i< queue_size-1;i++){
-	for(int j=0;j<queue_size-i-1;j++)
+    for(int j=0;j<queue_size-i-1;j++)
 {
 //sorting
-	if(waiting_room[j].priority>waiting_room[j+1].priority){
-	 PatientRecord temp = waiting_room[j];
+    if(waiting_room[j].priority>waiting_room[j+1].priority){
+     PatientRecord temp = waiting_room[j];
          waiting_room[j] = waiting_room[j+1];
          waiting_room[j+1] = temp;
 }
@@ -161,14 +161,8 @@ return NULL;
 
 
 int main(){
-int mode_choice;
-printf("========================================\n");
-printf("   HOSPITAL ADMISSIONS SYSTEM MODES     \n");
-printf("========================================\n");
-printf("1. Simulation Mode (Automatic Patients)\n");
-printf("2. Manual Mode (Wait for triage.sh)\n");
-printf("Enter choice (1-2): ");
-scanf("%d", &mode_choice);
+int mode_choice=0;
+
 // register handle_sigterm  func work when SIGTERM occurs
 signal(SIGTERM, handle_sigterm);
 signal(SIGCHLD, handle_sigchld);
@@ -211,8 +205,20 @@ if(mode_choice==2){
 printf("[SYSTEM] MANUAL mode active. Waiting for triage.sh input...\n");
 }
 while(keep_running){
+mode_choice=0;
+printf("========================================\n");
+printf("   HOSPITAL ADMISSIONS SYSTEM MODES     \n");
+printf("========================================\n");
+printf("1. Simulation Mode (Automatic Patients)\n");
+printf("2. Manual Mode (Wait for triage.sh)\n");
+printf("3. Stress test\n");
+printf("4. Exit\n");
+printf("Enter choice (1-4): ");
+scanf("%d", &mode_choice);
+////Mode  1
 if(mode_choice==1){
 printf("[SYSTEM] Starting in AUTOMATIC mode...\n");
+while(keep_running && mode_choice==1){
 //2b,,ordinary pipe simulation
 PatientRecord new_p;
 new_p.patient_id=100+(rand()%900);
@@ -247,45 +253,60 @@ printf("[ADMISSIONS] NEW Patient %d arrived (Priority %d).\n",new_p.patient_id,n
 
 // 2a ,,fork and exec
 if(fork()==0){
-char p_id[10],p_lvl[10],b_id[10];
+char p_name[16],p_id[10],p_lvl[10],b_id[10];
+snprintf(p_name, sizeof(p_name), "P%d", new_p.patient_id);
  sprintf(p_id, "%d", new_p.patient_id);
 sprintf(p_lvl, "%d", new_p.priority);
 sprintf(b_id, "%d", ward[b_idx].partition_id);
 //sprint writes to file
                 
-execl("./patient_simulator", "./patient_simulator", p_id, p_lvl, b_id, NULL);
+execl("./patient_simulator", "./patient_simulator", p_name, p_id, p_lvl, b_id, NULL);
 exit(0);
 }
 }
 pthread_mutex_unlock(&ward_lock);
 sleep(5);
 }
-else
+}
+else if(mode_choice==2)
 {
+printf("[SYSTEM] MANUAL mode active. Waiting(60 sec) for triage.sh input...\n");
+sleep(60);
 // --- MODE 2: MANUAL ARRIVAL (IPC Parsing) ---
 int arrival_fd = open(ARRIVAL_FIFO, O_RDONLY );
 if (arrival_fd != -1) {
 char buffer[512] = {0};
 if (read(arrival_fd, buffer, sizeof(buffer)) > 0) {
 // Parsing the string from triage.sh: "NAME:Ali|AGE:22|SEVERITY:1|PRIORITY:5"
-                printf("\n[ADMISSIONS] Manual Data Received: %s\n", buffer);
+printf("\n[ADMISSIONS] Manual Data Received: %s\n", buffer);
                 
-                PatientRecord mp;
-                mp.patient_id = 100 + (rand() % 800);
-                
-                // Find the "PRIORITY:" part of the string and convert to int
-                char *p_ptr = strstr(buffer, "PRIORITY:");
-                if(p_ptr) mp.priority = atoi(p_ptr + 9);
-                else mp.priority = 3; // Default if parsing fails
+PatientRecord mp;
+mp.patient_id = 100 + (rand() % 800);
 
-                mp.care_units = (mp.priority <= 2) ? 3 : 1;
-
-                pthread_mutex_lock(&ward_lock);
-                char *target = (mp.priority <= 2) ? "ICU" : "GENERAL";
-                int b_idx = find_best_fit(mp.care_units, target);
+char *name_ptr = strstr(buffer, "NAME:");
+if (name_ptr) {
+char *name_end = strchr(name_ptr, '|');
+int name_len = name_end ? (int)(name_end - (name_ptr + 5)) : (int)strlen(name_ptr + 5);
+if (name_len >= (int)sizeof(mp.name)) name_len = (int)sizeof(mp.name) - 1;
+strncpy(mp.name, name_ptr + 5, name_len);
+mp.name[name_len] = '\0';
+} else {
+strcpy(mp.name, "Unknown");
+}
                 
-                if (b_idx != -1) {
-                    ward[b_idx].is_free = 0;
+// Find the "PRIORITY:" part of the string and convert to int
+char *p_ptr = strstr(buffer, "PRIORITY:");
+if(p_ptr) mp.priority = atoi(p_ptr + 9);
+else mp.priority = 3; // Default if parsing fails
+
+mp.care_units = (mp.priority <= 2) ? 3 : 1;
+
+pthread_mutex_lock(&ward_lock);
+char *target = (mp.priority <= 2) ? "ICU" : "GENERAL";
+int b_idx = find_best_fit(mp.care_units, target);
+                
+if (b_idx != -1) {
+  ward[b_idx].is_free = 0;
                     ward[b_idx].patient_id = mp.patient_id;
                     log_event(mp.patient_id, b_idx, "ADMITTED (MANUAL)");
                     
@@ -294,15 +315,26 @@ if (read(arrival_fd, buffer, sizeof(buffer)) > 0) {
                         sprintf(pid_s, "%d", mp.patient_id);
                         sprintf(prio_s, "%d", mp.priority);
                         sprintf(bed_s, "%d", b_idx);
-                        execl("./patient_simulator", "./patient_simulator", pid_s, prio_s, bed_s, NULL);
+                        execl("./patient_simulator", "./patient_simulator", mp.name, pid_s, prio_s, bed_s, NULL);
                         exit(0);
                     }
                 }
                 pthread_mutex_unlock(&ward_lock);
             }
             close(arrival_fd);
+            continue;
         }
 }
+else if(mode_choice==3){
+printf("[SYSTEM] Starting STRESS TEST mode...\n");
+system("./scripts/stress_test.sh");
+continue;
+}
+else if(mode_choice==4){
+printf("[SYSTEM] Exiting Hospital Admissions System...\n");
+break;
+}
+
 
 //Discharge check
 int fd= open(FIFO_PATH,O_RDONLY | O_NONBLOCK);
@@ -318,11 +350,8 @@ printf("[ADMISSIONS] Bed %d freed from Patient %d.\n",i,discharged_id);
 }
 close(fd);
 
-sleep(4);
-
 }
 shmctl(shmid, IPC_RMID, NULL);
 unlink(FIFO_PATH);
 return 0;
 }
-

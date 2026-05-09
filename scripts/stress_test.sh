@@ -4,8 +4,8 @@
 
 NUM_PATIENTS=20
 
-echo"---Starting Automated Stress Test($NUM_PATIENTS Patient Arrivals)---"
-echo"PLease ensure the hospital system is running via './scripts/start/start_hospital.sh' first"
+echo "---Starting Automated Stress Test($NUM_PATIENTS Patient Arrivals)---"
+echo "PLease ensure the hospital system is running via './scripts/start/start_hospital.sh' first"
 echo ""
 
 sleep 2

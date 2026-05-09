@@ -51,6 +51,7 @@ FORMATTED_RECORD="NAME:$PATIENT_NAME|AGE:$PATIENT_AGE|SEVERITY:$SEVERITY|PRIORIT
 echo "$FORMATTED_RECORD"
 
 echo "[Triage] Patient: $PATIENT_NAME (Age: $PATIENT_AGE), Severity: $SEVERITY --> Triage Priority: $TRIAGE_PRIORITY"
-echo "$FORMATTED_RECORD" > /tmp/arrival_fifo
+echo "$FORMATTED_RECORD" > /tmp/arrival_fifo &
+# making it non blocking write
 exit 0
 
