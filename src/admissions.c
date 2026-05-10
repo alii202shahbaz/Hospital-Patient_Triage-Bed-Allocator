@@ -1,4 +1,3 @@
-
 // File: admissions.c
 // Purpose: CentraL admissions manager, process spawning,IPC, thread pool
 //          scheduling and bed allocation
@@ -17,6 +16,7 @@
 #include <time.h>
 #include <pthread.h>
 #include <semaphore.h>
+#include <stdbool.h>
 
 #define MAX_PARTITIONS 20
 #define SHM_KEY 12345
@@ -41,8 +41,12 @@ int size;
 int is_free;
 int patient_id;
 char bed_type[16]; // ICU,GENERAL,ISOLATION
+
+    int orig_size;
+
 } BedPartition;
 
+bool is_coalesced[MAX_PARTITIONS]; //for phase 4
 BedPartition *ward;
 PatientRecord waiting_room[100];
 int queue_size=0;
@@ -118,13 +122,35 @@ return best_idx;
 
 }
 
-// phase 4 memory coalescing(merging beds)
-void coalesce(){
-for(int i=0;i<MAX_PARTITIONS-1;i++){
-if(ward[i].is_free && ward[i+1].is_free &&strcmp(ward[i].bed_type,ward[i+1].bed_type)==0){
-ward[i].size+=ward[i+1].size;
-ward[i+1].is_free=0;
-ward[i+1].partition_id=-1;
+// phase 4 memory coalescing(merging beds) - reversible
+// Caller MUST hold ward_lock when invoking this function
+void coalesce(bool flag, int idx){
+if(idx < 0 || idx >= MAX_PARTITIONS-1){
+        return;
+}
+if(flag){
+//merge
+if(ward[idx].is_free && ward[idx+1].is_free && strcmp(ward[idx].bed_type, ward[idx+1].bed_type) == 0){
+ward[idx].orig_size = ward[idx].size;
+ward[idx+1].orig_size = ward[idx+1].size;
+ward[idx].size = ward[idx].orig_size + ward[idx+1].orig_size;
+ward[idx+1].size = 0;
+ward[idx+1].is_free = 0;
+ward[idx+1].patient_id = -1;
+ward[idx+1].partition_id = -1;
+is_coalesced[idx] = 1;
+is_coalesced[idx+1] = 1;
+}
+} else {
+//split
+if(is_coalesced[idx] && is_coalesced[idx+1] && strcmp(ward[idx].bed_type, ward[idx+1].bed_type) == 0){
+ward[idx].size = ward[idx].orig_size;
+ward[idx+1].size = ward[idx+1].orig_size;
+ward[idx+1].is_free = 1;
+ward[idx+1].patient_id = -1;
+ward[idx+1].partition_id = idx+1;
+is_coalesced[idx] = 0;
+is_coalesced[idx+1] = 0;
 }
 }
 }
@@ -132,7 +158,11 @@ ward[i+1].partition_id=-1;
 // phase 3 nurse pool
 void* nurse_thread(void* arg){
 while(keep_running){
-int fd= open(FIFO_PATH,O_RDONLY);
+int fd= open(FIFO_PATH, O_RDONLY );
+if(fd == -1){
+sleep(1);
+continue;
+}
 int discharged_id;
 if(read(fd,&discharged_id,sizeof(int))>0){
 pthread_mutex_lock(&ward_lock);
@@ -146,8 +176,8 @@ log_event(discharged_id,i,"DISCHARGED");
 if(strcmp(ward[i].bed_type,"ICU")==0)
 {
 sem_post(&icu_limit);
+coalesce(false,i);//try decoalescing after discharge
 }
-coalesce();
 pthread_cond_broadcast(&bed_freed);//wake up waiting patient
 break;
 }
@@ -172,6 +202,10 @@ srand(time(NULL));
 log_file=fopen("schedule_log.txt","w");
 sem_init(&icu_limit,0,4);
  //2b; shared memory setup
+int old_shmid = shmget(SHM_KEY, 0, 0666);
+if(old_shmid != -1){
+shmctl(old_shmid, IPC_RMID, NULL);
+}
 int shmid = shmget(SHM_KEY, sizeof(BedPartition)* MAX_PARTITIONS,IPC_CREAT | 0666);
 //shmget(key,size,flag)
 if(shmid<0){ perror("shmget"); exit(1);}
@@ -195,17 +229,18 @@ else{
 strcpy(ward[i].bed_type, "GENERAL");
 ward[i].size = 1;
 }
+ward[i].orig_size = ward[i].size;
+    is_coalesced[i] = 0;
 }
 //start nurse thread
 pthread_t n_tid;
 pthread_create(&n_tid,NULL,nurse_thread,NULL);
 printf("[SYSTEM] Hospital Online. Logging to schedule_log.txt\n");
 
-if(mode_choice==2){
-printf("[SYSTEM] MANUAL mode active. Waiting for triage.sh input...\n");
-}
+
 while(keep_running){
 mode_choice=0;
+sleep(1);
 printf("========================================\n");
 printf("   HOSPITAL ADMISSIONS SYSTEM MODES     \n");
 printf("========================================\n");
@@ -218,30 +253,69 @@ scanf("%d", &mode_choice);
 ////Mode  1
 if(mode_choice==1){
 printf("[SYSTEM] Starting in AUTOMATIC mode...\n");
+
 while(keep_running && mode_choice==1){
 //2b,,ordinary pipe simulation
 PatientRecord new_p;
 new_p.patient_id=100+(rand()%900);
 new_p.priority=(rand()%5)+1;
 //priority 1-5
-new_p.care_units =(new_p.priority<=2) ? 3 : 1;
+if(new_p.priority<=2){
+new_p.care_units=5;
+}else if(new_p.priority<=4){
+new_p.care_units=2;
+}else{
+new_p.care_units=1;
+}
 new_p.arrival_time=time(NULL);
 
 pthread_mutex_lock(&ward_lock);
 
+char* target;
+if(new_p.priority<=2){
+     target="ICU";
+}else if(new_p.priority<=4){
+    target="ISOLATION";
+}else{
+    target="GENERAL";
+}
 
-char *target = (new_p.priority<=2) ? "ICU" : "GENERAL";
-int b_idx=find_best_fit(new_p.care_units,target);
+//finding bed
+int b_idx=-1;
+if(new_p.priority>2){
+b_idx=find_best_fit(new_p.care_units,target);
+}
+else{
+for(int i=0;i<MAX_PARTITIONS-1;i++){
+if(ward[i].is_free && strcmp(ward[i].bed_type,target)==0 &&ward[i+1].is_free && strcmp(ward[i+1].bed_type,target)==0){
+    b_idx=i;
+    break;
+}
+}
+}
 
-if(b_idx==-1){
+if(b_idx==-1 )
+{
 log_event(new_p.patient_id,-1,"QUEUED (Hospital Full)");
 
 enqueue(new_p);
-}else{
+}else
+{
 //Admission
 if(new_p.priority<=2){
-sem_wait(&icu_limit);
+
+pthread_mutex_unlock(&ward_lock);   
+sem_wait(&icu_limit);               
+pthread_mutex_lock(&ward_lock); 
+
+//finding and merging two beds for ICU
+
+coalesce(1,b_idx);
+
+printf("[ADMISSIONS] Merged beds %d and %d for Patient %d (Priority %d).\n",b_idx,b_idx+1,new_p.patient_id,new_p.priority);
+
 }
+
 ward[b_idx].is_free=0;
 ward[b_idx].patient_id=new_p.patient_id;
 
@@ -263,21 +337,23 @@ sprintf(b_id, "%d", ward[b_idx].partition_id);
 execl("./patient_simulator", "./patient_simulator", p_name, p_id, p_lvl, b_id, NULL);
 exit(0);
 }
-}
+}       
 pthread_mutex_unlock(&ward_lock);
 sleep(5);
 }
 }
+//////////////////////////////////////////////////
 else if(mode_choice==2)
 {
-printf("[SYSTEM] MANUAL mode active. Waiting(60 sec) for triage.sh input...\n");
-sleep(60);
+printf("[SYSTEM] MANUAL mode active. Waiting(30 sec) for triage.sh input...\n");
+sleep(30);
 // --- MODE 2: MANUAL ARRIVAL (IPC Parsing) ---
 int arrival_fd = open(ARRIVAL_FIFO, O_RDONLY );
-if (arrival_fd != -1) {
+if (arrival_fd != -1) 
+{
 char buffer[512] = {0};
 if (read(arrival_fd, buffer, sizeof(buffer)) > 0) {
-// Parsing the string from triage.sh: "NAME:Ali|AGE:22|SEVERITY:1|PRIORITY:5"
+// Parsing the string from triage.sh: "NAME:|AGE:|SEVERITY:|PRIORITY:"
 printf("\n[ADMISSIONS] Manual Data Received: %s\n", buffer);
                 
 PatientRecord mp;
@@ -299,31 +375,84 @@ char *p_ptr = strstr(buffer, "PRIORITY:");
 if(p_ptr) mp.priority = atoi(p_ptr + 9);
 else mp.priority = 3; // Default if parsing fails
 
-mp.care_units = (mp.priority <= 2) ? 3 : 1;
-
+if(mp.priority<=2){
+    mp.care_units=5;
+}else if(mp.priority<=4)
+{
+mp.care_units=2;
+}else{
+mp.care_units=1;
+}
 pthread_mutex_lock(&ward_lock);
-char *target = (mp.priority <= 2) ? "ICU" : "GENERAL";
-int b_idx = find_best_fit(mp.care_units, target);
-                
+char *target;
+ if(mp.priority<=2){
+     target="ICU";
+}else if(mp.priority<=4){
+    target="ISOLATION";
+}else{
+    target="GENERAL";
+}
+int b_idx=-1;
+
+if(mp.priority > 2)
+{
+b_idx=find_best_fit(mp.care_units,target);
+}
+else{
+printf("[ADMISSIONS] Patient %d (Priority %d) requires ICU. Checking for available beds...\n", mp.patient_id, mp.priority);
+pthread_mutex_unlock(&ward_lock); 
+sem_wait(&icu_limit);
+pthread_mutex_lock(&ward_lock);
+// Try merging ICU beds if needed
+
+bool found_merged_icu = false;
+for(int i=0;i<MAX_PARTITIONS-1;i++){
+if((ward[i].is_free && strcmp(ward[i].bed_type,"ICU")==0) &&
+(ward[i+1].is_free && strcmp(ward[i+1].bed_type,"ICU")==0
+&& !is_coalesced[i] && !is_coalesced[i+1])){
+
+coalesce(1,i);
+
+b_idx=i;
+printf("[ADMISSIONS] Merged beds %d and %d for Patient %d (Priority %d).\n",i,i+1,mp.patient_id,mp.priority);
+found_merged_icu=true;
+break;
+}
+}
+if(!found_merged_icu){
+printf("[ADMISSIONS] No available ICU beds for Patient %d (Priority %d)", mp.patient_id, mp.priority);
+sem_post(&icu_limit);
+}
+}
 if (b_idx != -1) {
   ward[b_idx].is_free = 0;
-                    ward[b_idx].patient_id = mp.patient_id;
-                    log_event(mp.patient_id, b_idx, "ADMITTED (MANUAL)");
-                    
-                    if (fork() == 0) {
-                        char pid_s[10], prio_s[10], bed_s[10];
-                        sprintf(pid_s, "%d", mp.patient_id);
-                        sprintf(prio_s, "%d", mp.priority);
-                        sprintf(bed_s, "%d", b_idx);
-                        execl("./patient_simulator", "./patient_simulator", mp.name, pid_s, prio_s, bed_s, NULL);
-                        exit(0);
-                    }
-                }
-                pthread_mutex_unlock(&ward_lock);
-            }
+ward[b_idx].patient_id = mp.patient_id;
+log_event(mp.patient_id, b_idx, "ADMITTED (MANUAL)");
+
+if(mp.priority<=2 && b_idx+1<MAX_PARTITIONS){
+ward[b_idx+1].is_free=0;
+ward[b_idx+1].patient_id=mp.patient_id;
+}
+if (fork() == 0) {
+char pid_s[10], prio_s[10], bed_s[10];
+sprintf(pid_s, "%d", mp.patient_id);
+sprintf(prio_s, "%d", mp.priority);
+sprintf(bed_s, "%d", b_idx);
+execl("./patient_simulator", "./patient_simulator", mp.name, pid_s, prio_s, bed_s, NULL);
+exit(0);
+}
+}else {
+log_event(mp.patient_id, -1, "QUEUED (Hospital Full)");
+enqueue(mp);
+}
+
+pthread_mutex_unlock(&ward_lock);
             close(arrival_fd);
             continue;
         }
+
+close(arrival_fd);
+    }
 }
 else if(mode_choice==3){
 printf("[SYSTEM] Starting STRESS TEST mode...\n");
@@ -336,22 +465,14 @@ break;
 }
 
 
-//Discharge check
-int fd= open(FIFO_PATH,O_RDONLY | O_NONBLOCK);
-int discharged_id;
-if(read(fd,&discharged_id,sizeof(int))>0){
-for(int i=0;i<MAX_PARTITIONS;i++){
-if(ward[i].patient_id==discharged_id){
-ward[i].is_free=1;
-ward[i].patient_id=-1;
-printf("[ADMISSIONS] Bed %d freed from Patient %d.\n",i,discharged_id);
-}
-}
-}
-close(fd);
+// Discharges are handled by the nurse_thread; no duplicate reader here.
 
 }
-shmctl(shmid, IPC_RMID, NULL);
-unlink(FIFO_PATH);
-return 0;
-}
+    shmctl(shmid, IPC_RMID, NULL);
+        unlink(FIFO_PATH);
+        return 0;
+    }
+
+    
+
+
