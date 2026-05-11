@@ -20,6 +20,7 @@ int part_id = atoi(argv[4]);
 printf("[PATIENT_SIM %s / %d] Entered Ward Partition %d.\n", patient_name, p_id, part_id);
 
 // 2a treatment time
+//xor with pid to get random no.
 srand(time(NULL)^getpid());
 int duration = (rand() % 5)+5;
 sleep(duration);

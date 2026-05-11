@@ -18,7 +18,10 @@ for i in $(seq 1 $NUM_PATIENTS); do
 	echo "[TEST] Admitting: $NAME (Age: $AGE, Severity: $SEVERITY) via triange.sh..."
 	./scripts/triage.sh "$NAME" "$AGE" "$SEVERITY" > /dev/null &
 	sleep 0.1
+	echo "[TEST] $NAME admitted. Waiting briefly before next patient..."
+	echo ""
 done
+
 echo ""
 echo "--- All $NUM_PATIENTS test patients have been triggered. ---"
 echo "In Phase 1, their triage details are printed to stdout."

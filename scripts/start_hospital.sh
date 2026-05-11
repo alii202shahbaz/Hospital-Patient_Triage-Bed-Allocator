@@ -55,7 +55,7 @@ echo "       Total Simulated Care Units: $(( (4*3) + (4*2) + (12*1) ))"
 # 3. Launch the admissions manager process in the background.
 echo "[ACTION] Launching Admissions Manager process..."
 # './admissions &' runs our compiled C program in the background.
-# The '&' is crucial; it allows the script to continue running after starting 'admissions'.
+
 ./admissions 
 ADMISSIONS_PID=$! # '$!' stores the Process ID (PID) of the last background command.
 echo "[INFO] Admissions Manager started with PID: $ADMISSIONS_PID"
@@ -67,8 +67,7 @@ echo "[INFO] Admissions Manager PID saved to $PID_FILE."
 # --- Final Instructions ---
 echo "----------------------------------------------------"
 echo "Hospital system is now running."
-echo "To admit patients:      ./scripts/triage.sh <name> <age> <severity 1-10>"
-echo "To shut down system:    ./scripts/stop_hospital.sh"
+echo "To admit patients manually:      ./scripts/triage.sh <name> <age> <severity 1-10>"
 echo "----------------------------------------------------"
 
 exit 0 # Exit successfully

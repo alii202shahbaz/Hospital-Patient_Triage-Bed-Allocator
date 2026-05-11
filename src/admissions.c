@@ -176,6 +176,8 @@ log_event(discharged_id,i,"DISCHARGED");
 if(strcmp(ward[i].bed_type,"ICU")==0)
 {
 sem_post(&icu_limit);
+sem_post(&icu_limit);
+//releasing icu of simulation
 coalesce(false,i);//try decoalescing after discharge
 }
 pthread_cond_broadcast(&bed_freed);//wake up waiting patient
@@ -189,7 +191,7 @@ close(fd);
 return NULL;
 }
 
-
+//////////////////////////////////
 int main(){
 int mode_choice=0;
 
@@ -202,6 +204,7 @@ srand(time(NULL));
 log_file=fopen("schedule_log.txt","w");
 sem_init(&icu_limit,0,4);
  //2b; shared memory setup
+ //destroy old memoery first
 int old_shmid = shmget(SHM_KEY, 0, 0666);
 if(old_shmid != -1){
 shmctl(old_shmid, IPC_RMID, NULL);
@@ -306,6 +309,8 @@ if(new_p.priority<=2){
 
 pthread_mutex_unlock(&ward_lock);   
 sem_wait(&icu_limit);               
+sem_wait(&icu_limit);
+
 pthread_mutex_lock(&ward_lock); 
 
 //finding and merging two beds for ICU
@@ -332,13 +337,14 @@ snprintf(p_name, sizeof(p_name), "P%d", new_p.patient_id);
  sprintf(p_id, "%d", new_p.patient_id);
 sprintf(p_lvl, "%d", new_p.priority);
 sprintf(b_id, "%d", ward[b_idx].partition_id);
-//sprint writes to file
+//sprint converts int to string
                 
 execl("./patient_simulator", "./patient_simulator", p_name, p_id, p_lvl, b_id, NULL);
 exit(0);
 }
 }       
 pthread_mutex_unlock(&ward_lock);
+
 sleep(5);
 }
 }
@@ -402,6 +408,8 @@ else{
 printf("[ADMISSIONS] Patient %d (Priority %d) requires ICU. Checking for available beds...\n", mp.patient_id, mp.priority);
 pthread_mutex_unlock(&ward_lock); 
 sem_wait(&icu_limit);
+sem_wait(&icu_limit); 
+//always take 2 ICU
 pthread_mutex_lock(&ward_lock);
 // Try merging ICU beds if needed
 
@@ -421,6 +429,7 @@ break;
 }
 if(!found_merged_icu){
 printf("[ADMISSIONS] No available ICU beds for Patient %d (Priority %d)", mp.patient_id, mp.priority);
+sem_post(&icu_limit);
 sem_post(&icu_limit);
 }
 }
@@ -449,7 +458,7 @@ enqueue(mp);
 pthread_mutex_unlock(&ward_lock);
             close(arrival_fd);
             continue;
-        }
+}
 
 close(arrival_fd);
     }

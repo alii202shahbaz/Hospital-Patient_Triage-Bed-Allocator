@@ -6,7 +6,6 @@
 # Define IPC resource identifiers (must be consistent with start_hospital.sh)
 SHM_KEY=12345
 FIFO_PATH="/tmp/discharge_fifo"
-SEMAPHORE_NAME_BEDS="/hospital_beds_sem"
 PID_FILE="admissions_pid.txt"
 
 # --- Shutdown Banner ---
@@ -43,7 +42,7 @@ ipcs -m | grep "$SHM_KEY" | awk '{print $2}' | xargs -r ipcrm -m 2>/dev/null
 echo "[IPC] Shared memory for key $SHM_KEY cleaned up (if it existed)."
 
 
-sem_unlink "$SEMAPHORE_NAME_BEDS" 2>/dev/null
+
 echo "[IPC] Named semaphore '$SEMAPHORE_NAME_BEDS' unlinked (if it existed)."
 rm -f /tmp/arrival_fifo
 # Named pipe (FIFO) cleanup
